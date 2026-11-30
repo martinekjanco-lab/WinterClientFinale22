@@ -1,0 +1,42 @@
+name: Build EXE
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Find project (unzip if needed)
+        shell: pwsh
+        run: |
+          $found = Get-ChildItem -Recurse -Filter WinterClient.csproj | Select-Object -First 1
+          if (-not $found) {
+            Write-Host "No csproj found, looking for zip files..."
+            Get-ChildItem -Recurse -Filter *.zip | Where-Object { $_.FullName -notmatch '\\.git\\' } | ForEach-Object { Expand-Archive $_.FullName -DestinationPath unz -Force }
+            $found = Get-ChildItem -Recurse -Filter WinterClient.csproj | Select-Object -First 1
+          }
+          if (-not $found) { Write-Host "ERROR: WinterClient.csproj not found. Repo files:"; Get-ChildItem -Recurse -Name | Select-Object -First 50; exit 1 }
+          "PROJ=$($found.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Write-Host "Using $($found.FullName)"
+
+      - name: Publish single-file exe
+        shell: pwsh
+        run: dotnet publish "$env:PROJ" -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o out
+
+      - name: Upload exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: WinterClient-exe
+          path: out/WinterClient.exe
+          if-no-files-found: error
