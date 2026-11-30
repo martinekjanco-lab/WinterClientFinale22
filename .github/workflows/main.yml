@@ -22,24 +22,28 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Setup Gradle
+      - name: Setup Gradle 9.2.0
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.10.2'
+          gradle-version: '9.2.0'
+
+      - name: Verify Gradle
+        run: gradle --version
 
       - name: Build WinterClient
         run: gradle build --no-daemon
 
-      - name: Find build files
+      - name: Verify JAR
         shell: bash
         run: |
-          echo "Generated files:"
-          find build/libs -maxdepth 1 -type f -name "*.jar"
+          echo "Checking generated JAR files..."
 
-          if ! find build/libs -maxdepth 1 -type f -name "*.jar" | grep -q .; then
+          if ! find build/libs -maxdepth 1 -name "*.jar" -type f | grep -q .; then
             echo "ERROR: No JAR generated!"
             exit 1
           fi
+
+          ls -lh build/libs/*.jar
 
       - name: Upload WinterClient
         uses: actions/upload-artifact@v4
