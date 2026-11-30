@@ -1,5 +1,5 @@
 
-name: Build EXE
+name: Build WinterClient
 
 on:
   push:
@@ -10,98 +10,44 @@ permissions:
 
 jobs:
   build:
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup .NET 8
-        uses: actions/setup-dotnet@v4
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
         with:
-          dotnet-version: 8.0.x
+          distribution: temurin
+          java-version: '21'
 
-      - name: Extract ZIP and find project
-        shell: pwsh
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Build WinterClient
+        run: gradle build --no-daemon
+
+      - name: Find build files
+        shell: bash
         run: |
-          $workspace = $env:GITHUB_WORKSPACE
-          $extract = Join-Path $env:RUNNER_TEMP "WinterClient"
+          echo "Generated files:"
+          find build/libs -maxdepth 1 -type f -name "*.jar"
 
-          New-Item -ItemType Directory -Force -Path $extract | Out-Null
+          if ! find build/libs -maxdepth 1 -type f -name "*.jar" | grep -q .; then
+            echo "ERROR: No JAR generated!"
+            exit 1
+          fi
 
-          # First check whether project is already extracted
-          $project = Get-ChildItem -Path $workspace `
-            -Filter "WinterClient.csproj" -Recurse -File |
-            Where-Object { $_.FullName -notmatch '[\\/]\.git[\\/]' } |
-            Select-Object -First 1
-
-          # If missing, extract ZIP archives
-          if (-not $project) {
-            $archives = Get-ChildItem -Path $workspace `
-              -Filter "*.zip" -Recurse -File |
-              Where-Object { $_.FullName -notmatch '[\\/]\.git[\\/]' }
-
-            foreach ($archive in $archives) {
-              Write-Host "Extracting: $($archive.Name)"
-
-              $destination = Join-Path $extract $archive.BaseName
-
-              New-Item -ItemType Directory -Force `
-                -Path $destination | Out-Null
-
-              Expand-Archive -LiteralPath $archive.FullName `
-                -DestinationPath $destination -Force
-            }
-
-            $project = Get-ChildItem -Path $extract `
-              -Filter "WinterClient.csproj" -Recurse -File |
-              Select-Object -First 1
-          }
-
-          if (-not $project) {
-            Write-Host "Project not found. Repository files:"
-            Get-ChildItem $workspace -Recurse -Name |
-              Select-Object -First 100
-            throw "WinterClient.csproj not found!"
-          }
-
-          Write-Host "Project found: $($project.FullName)"
-
-          "PROJECT_PATH=$($project.FullName)" |
-            Out-File $env:GITHUB_ENV -Append
-
-      - name: Publish EXE
-        shell: pwsh
-        run: |
-          dotnet publish "$env:PROJECT_PATH" `
-            -c Release `
-            -r win-x64 `
-            --self-contained true `
-            -p:PublishSingleFile=true `
-            -p:IncludeNativeLibrariesForSelfExtract=true `
-            -p:EnableCompressionInSingleFile=true `
-            -p:DebugType=None `
-            -p:DebugSymbols=false `
-            -p:UseAppHost=true `
-            -o "$env:GITHUB_WORKSPACE\publish"
-
-          if ($LASTEXITCODE -ne 0) {
-            throw "Build failed!"
-          }
-
-      - name: Verify EXE
-        shell: pwsh
-        run: |
-          if (!(Test-Path "$env:GITHUB_WORKSPACE\publish\WinterClient.exe")) {
-            throw "EXE was not generated!"
-          }
-
-          Write-Host "WinterClient.exe successfully built!"
-
-      - name: Upload EXE
+      - name: Upload WinterClient
         uses: actions/upload-artifact@v4
         with:
-          name: WinterClient-exe
-          path: publish/WinterClient.exe
+          name: WinterClient
+          path: |
+            build/libs/*.jar
+            !build/libs/*-sources.jar
+            !build/libs/*-javadoc.jar
           if-no-files-found: error
           retention-days: 7
