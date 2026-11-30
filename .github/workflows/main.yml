@@ -1,15 +1,19 @@
+
 name: Build EXE
 
 on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: windows-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Setup .NET 8
@@ -17,26 +21,65 @@ jobs:
         with:
           dotnet-version: 8.0.x
 
-      - name: Find project (unzip if needed)
+      - name: Find WinterClient project
         shell: pwsh
         run: |
-          $found = Get-ChildItem -Recurse -Filter WinterClient.csproj | Select-Object -First 1
-          if (-not $found) {
-            Write-Host "No csproj found, looking for zip files..."
-            Get-ChildItem -Recurse -Filter *.zip | Where-Object { $_.FullName -notmatch '\\.git\\' } | ForEach-Object { Expand-Archive $_.FullName -DestinationPath unz -Force }
-            $found = Get-ChildItem -Recurse -Filter WinterClient.csproj | Select-Object -First 1
+          $project = Get-ChildItem `
+            -Path $env:GITHUB_WORKSPACE `
+            -Filter "WinterClient.csproj" `
+            -Recurse |
+            Select-Object -First 1
+
+          if (-not $project) {
+            Write-Error "WinterClient.csproj was not found!"
+            exit 1
           }
-          if (-not $found) { Write-Host "ERROR: WinterClient.csproj not found. Repo files:"; Get-ChildItem -Recurse -Name | Select-Object -First 50; exit 1 }
-          "PROJ=$($found.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
-          Write-Host "Using $($found.FullName)"
 
-      - name: Publish single-file exe
+          "PROJECT_PATH=$($project.FullName)" |
+            Out-File -FilePath $env:GITHUB_ENV -Append
+
+          Write-Host "Found project: $($project.FullName)"
+
+      - name: Restore dependencies
+        run: dotnet restore "$env:PROJECT_PATH"
+
+      - name: Build Windows EXE
         shell: pwsh
-        run: dotnet publish "$env:PROJ" -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o out
+        run: |
+          dotnet publish "$env:PROJECT_PATH" `
+            --configuration Release `
+            --runtime win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=None `
+            -p:DebugSymbols=false `
+            -p:UseAppHost=true `
+            --output "$env:GITHUB_WORKSPACE\publish"
 
-      - name: Upload exe
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "EXE build failed!"
+            exit 1
+          }
+
+      - name: Verify EXE
+        shell: pwsh
+        run: |
+          $exe = "$env:GITHUB_WORKSPACE\publish\WinterClient.exe"
+
+          if (!(Test-Path $exe)) {
+            Write-Error "WinterClient.exe was not generated!"
+            exit 1
+          }
+
+          Write-Host "EXE successfully generated!"
+          Get-Item $exe | Format-List Name, Length
+
+      - name: Upload EXE
         uses: actions/upload-artifact@v4
         with:
           name: WinterClient-exe
-          path: out/WinterClient.exe
+          path: publish/WinterClient.exe
           if-no-files-found: error
+          retention-days: 7
